@@ -1501,11 +1501,30 @@ setup_boot_partition() {
         done
         BOOTDEVRAW="/dev/md/BOOT_EFI"
         # NOTE: Need metadata=1.0 to ensure that mdadm metadata is written to the END of the partition, especially for UEFI
-        echo y | mdadm --create ${BOOTDEVRAW} --metadata=1.0 --force --level=mirror --raid-devices=${#zfsdisks[@]} --homehost=${MYHOSTNAME} --name=efi  --assume-clean ${PARTSBOOT}
+        # NOTE: --run answers mdadm's confirmation prompts (eg. "partition table exists ... Continue creating array?")
+        #       mdadm 4.5+ also asks to enable a write-intent bitmap first, so piping a single "y" into it no
+        #       longer works - the bitmap question takes the "y" and the create is aborted.
+        #       With --run and no --bitmap mdadm 4.5 defaults to NO bitmap, so ask for an internal one explicitly.
+        #       The bitmap allows a quick resync of the ESP mirror if one disk drops out for a while.
+        if ! mdadm --create ${BOOTDEVRAW} --run --metadata=1.0 --bitmap=internal --force --level=mirror --raid-devices=${#zfsdisks[@]} --homehost=${MYHOSTNAME} --name=efi  --assume-clean ${PARTSBOOT} ; then
+            echo "ERROR: mdadm could not create the ${BOOTDEVRAW} mirror for the ESP from ${PARTSBOOT}"
+            echo "       Pool ${POOLNAME} is still imported and mounted at ${ZFSBUILD}"
+            exit 1
+        fi
     fi
 
-    mkfs.vfat -v -F 32 -s 1 -n "BOOT_EFI" ${BOOTDEVRAW} > /dev/null
-    echo "UUID=$(blkid -s UUID -o value ${BOOTDEVRAW}) \
+    if ! mkfs.vfat -v -F 32 -s 1 -n "BOOT_EFI" ${BOOTDEVRAW} > /dev/null ; then
+        echo "ERROR: mkfs.vfat could not format the ESP ${BOOTDEVRAW}"
+        echo "       Pool ${POOLNAME} is still imported and mounted at ${ZFSBUILD}"
+        exit 1
+    fi
+    BOOTUUID=$(blkid -s UUID -o value ${BOOTDEVRAW})
+    if [ -z "${BOOTUUID}" ] ; then
+        echo "ERROR: Could not find the vfat UUID of the ESP ${BOOTDEVRAW} for /etc/fstab"
+        echo "       Pool ${POOLNAME} is still imported and mounted at ${ZFSBUILD}"
+        exit 1
+    fi
+    echo "UUID=${BOOTUUID} \
           /boot/efi vfat defaults,x-systemd.after=zfs-mount.service 0 0" >> ${ZFSBUILD}/etc/fstab
     mkdir -p ${ZFSBUILD}/boot/efi
 } # setup_boot_partition()
@@ -1899,6 +1918,15 @@ cat >> ${ZFSBUILD}/root/Setup.sh << '__EOF__'
     apt-get --yes update
     apt-get -qq --yes --no-install-recommends install software-properties-common debconf-utils mdadm
 
+    # For multi-disk the ESP is an mdadm mirror - mdadm's postinst (mkconf) should have
+    # added it to mdadm.conf, but make sure so it's reliably assembled at boot
+    if [ "${WIPE_FRESH}" == "y" ] && [ ${#zfsdisks[@]} -gt 1 ] ; then
+        if ! grep -q '^ARRAY' /etc/mdadm/mdadm.conf 2> /dev/null ; then
+            echo "Adding ESP mirror ${BOOTDEVRAW} to /etc/mdadm/mdadm.conf"
+            mdadm --detail --scan ${BOOTDEVRAW} >> /etc/mdadm/mdadm.conf
+        fi
+    fi
+
     # Preseed a few things
     # NOTE: tabs as first char to handle indented heredoc
     cat > /tmp/selections <<- EOFPRE
@@ -2002,7 +2030,16 @@ cat >> ${ZFSBUILD}/root/Setup.sh << '__EOF__'
       mount -t efivarfs efivarfs /sys/firmware/efi/efivars
     fi
 
+    # The ESP MUST be mounted here.  If it isn't, refind-install goes looking for
+    # any ESP it can find (eg. the liveCD USB stick or another disk) and installs
+    # rEFInd there, and syslinux/zfsbootmenu would follow it - leaving the new
+    # system unbootable.  So stop now rather than install to the wrong place.
     mount /boot/efi
+    if ! mountpoint -q /boot/efi ; then
+        echo "ERROR: /boot/efi (ESP) could not be mounted - check /etc/fstab"
+        echo "       Not installing rEFInd/syslinux/zfsbootmenu to some other ESP"
+        exit 1
+    fi
 
     # We don't want dpkg/apt to install rEFInd to ESP because we do it right below
     # with refind-install
