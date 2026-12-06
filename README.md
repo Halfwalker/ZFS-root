@@ -78,7 +78,7 @@ Number  Start (sector)  End        Size        Code  Name
 
 > <dl>
 >     <dt>BOOT_EFI_0
->     <dd>Used for EFI and Syslinux booting.  Mounted at `/boot/efi`  For multi-disk raidz this will be a mdadm mirror across all the disks.
+>     <dd>Used for EFI and Syslinux booting.  Mounted at `/boot/efi`  For multi-disk installs (mirror or raidz) this will be a mdadm mirror across all the disks.
 >     <dt>SWAP_0
 >     <dd>Swap partition for use with Hibernate/Resume - only created if Hibernate is available and selected.  Will be encrypted if using LUKS.  Hibernate/Resume only uses the first disk for resume, no matter how many disks and swap partitions there are.  This means that the swap partitions must be at least the size of ram for Hibernate/Resume to work.
 >     <dt>ZFS_0
@@ -246,7 +246,11 @@ NOTE: Enabling encryption and Dropbear will _force_ the **ZFSBOOTMENU_BINARY_TYP
 
 The final root-on-ZFS install can be booted in a UEFI or Legacy Bios system - configurations for both are included.  While `efibootmgr` can be used to manage the UEFI boot slots, [rEFInd](https://www.rodsbooks.com/refind/) is much nicer and easier to use and configure.
 
-In a multi-disk setup, the `/boot/efi` vfat filesystem for the ESP is set up as a multi-disk mirror using mdadm.  The mdadm mirror of all the *BOOT_n* vfat-formatted partitions (usually `/dev/md127`) is mounted at `/boot/efi`.  That way any changes to that directory is automagically replicated to all the ESP partitions.
+In a multi-disk setup, the `/boot/efi` vfat filesystem for the ESP is set up as a multi-disk mirror using mdadm.  The mdadm mirror of all the *BOOT_EFI_n* vfat-formatted partitions (`/dev/md/BOOT_EFI`, a link to the actual md device such as `/dev/md127`) is mounted at `/boot/efi`.  That way any changes to that directory is automagically replicated to all the ESP partitions.
+
+The mirror uses mdadm metadata version 1.0, which puts the md superblock at the _end_ of each partition.  So the UEFI firmware, rEFInd and Syslinux see each *BOOT_EFI_n* partition as a plain FAT32 filesystem, and any disk can be booted on its own.  For Legacy BIOS booting the mirror is what keeps Syslinux bootable from every disk - `extlinux` is installed once to the mirror, so every partition gets an identical boot sector and `ldlinux.sys` location.  The mirror is created with a write-intent bitmap so it resyncs quickly if a disk drops out for a while, and is recorded in `/etc/mdadm/mdadm.conf` so it is assembled at boot.
+
+If the ESP (mirrored or not) can't be created, formatted or mounted the install stops with an `ERROR:` rather than carrying on - otherwise `refind-install` will go and find _any_ ESP it can (eg. the liveCD USB stick) and install the bootloaders there, leaving the new system unbootable.
 
 That said, _rEFInd_ will find all of those ESP partitions and list them in the boot screen.  It doesn't matter which one you choose to boot from, they're all identical.  And once the system is fully booted, they're all mirrored and mounted under `/boot/efi`.
 

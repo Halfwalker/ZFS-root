@@ -25,6 +25,8 @@ Build the same QCOW2 image through Docker:
 More examples
 ```bash
 # Two-disk mirror with SecureBoot
+# NOTE: Any multi-disk build also creates the mdadm-mirrored ESP (/boot/efi) - single-disk
+#       builds don't exercise that code.  The goss validation checks the mirror is assembled
 ./run-packer.sh --ubuntu-version 24.04.2 --discenc NOENC --disk-size 5G \
     --disks 2 --raidlevel mirror --secureboot
 

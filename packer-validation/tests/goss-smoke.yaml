@@ -13,6 +13,9 @@
 #   rescue: Whether rescue dataset was created (y/n)
 #   hibernate: Whether hibernation is enabled (y/n)
 #   size_swap: Swap size in MB (e.g., "300", "0" for none)
+#   dropbear: Whether Dropbear is in ZFSBootMenu (y/n)
+#   zfsbootmenu_binary_type: ZFSBootMenu build type (LOCAL, KERNEL)
+#   esp_mirror: Whether the ESP should be an mdadm mirror - multi-disk (y/n)
 
 # =============================================================================
 # ZFS Pool and Dataset Checks
@@ -164,6 +167,32 @@ command:
     exit-status: 0
     timeout: 10000
 
+  # Multi-disk: /boot/efi must be the mdadm mirror of all BOOT_EFI_n partitions,
+  # NOT a single raw partition (which would leave the other ESPs stale)
+  {{- if eq .Vars.esp_mirror "y" }}
+  esp-mirror-mounted:
+    exec: "findmnt -n -o SOURCE /boot/efi"
+    exit-status: 0
+    stdout:
+      - '/^\/dev\/md/'
+    timeout: 10000
+
+  # Mirror is assembled with a write-intent bitmap (mdadm --bitmap=internal)
+  esp-mirror-active:
+    exec: "cat /proc/mdstat"
+    exit-status: 0
+    stdout:
+      - "active raid1"
+      - "bitmap:"
+    timeout: 10000
+
+  # Mirror is defined in mdadm.conf so it is reliably assembled at boot
+  esp-mirror-mdadm-conf:
+    exec: "grep '^ARRAY' /etc/mdadm/mdadm.conf"
+    exit-status: 0
+    timeout: 10000
+  {{- end }}
+
   # SecureBoot checks - conditional
   {{- if eq .Vars.secureboot "y" }}
   sbctl-installed:
@@ -208,6 +237,8 @@ file:
     contents:
       - "/boot/efi"
       - "vfat"
+      # ESP must be mounted by a real UUID - an empty "UUID=" means the ESP was never formatted
+      - '/^UUID=[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}\s+\/boot\/efi\s+vfat\s/'
     owner: root
     group: root
 
@@ -384,6 +415,15 @@ file:
     owner: root
     group: root
   {{- end }}
+
+# =============================================================================
+# Mount Checks
+# =============================================================================
+
+mount:
+  /boot/efi:
+    exists: true
+    filesystem: vfat
 
 # =============================================================================
 # Package Installation Checks

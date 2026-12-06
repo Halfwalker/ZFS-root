@@ -197,6 +197,17 @@ detect_config() {
         DETECTED_ZFSBOOTMENU_BINARY_TYPE="KERNEL"
         log_info "ZFSBootMenu binary type detected: KERNEL"
     fi
+
+    # Detect multi-disk ESP (BOOT_EFI_n partitions on more than one disk = mdadm mirror)
+    local boot_parts
+    boot_parts=$(find /dev/disk/by-partlabel -name 'BOOT_EFI_*' 2>/dev/null | wc -l)
+    if [[ "$boot_parts" -gt 1 ]]; then
+        DETECTED_ESP_MIRROR="y"
+        log_info "ESP mdadm mirror expected: yes ($boot_parts BOOT_EFI partitions)"
+    else
+        DETECTED_ESP_MIRROR="n"
+        log_info "ESP mdadm mirror expected: no"
+    fi
 }
 
 # Generate runtime vars file
@@ -216,6 +227,7 @@ hibernate: ${DETECTED_HIBERNATE}
 size_swap: ${DETECTED_SWAP_SIZE}
 dropbear: ${DETECTED_DROPBEAR}
 zfsbootmenu_binary_type: ${DETECTED_ZFSBOOTMENU_BINARY_TYPE}
+esp_mirror: ${DETECTED_ESP_MIRROR}
 EOF
 
     echo "$vars_file"
